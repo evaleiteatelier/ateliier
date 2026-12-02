@@ -1176,7 +1176,7 @@
       <div class="card">
         <p class="card-title">Gastos Fixos</p>
         <div class="gasto-row">
-          <label>Contabilista + dívida espaço</label>
+          <label>Contabilista</label>
           <input type="number" id="gasto-contabilista" class="gasto-input" value="50" min="0" step="0.01" oninput="recalcularMensal()">
         </div>
         <div class="gasto-row">
@@ -1184,7 +1184,7 @@
           <input type="number" id="gasto-renda" class="gasto-input" value="500" min="0" step="0.01" oninput="recalcularMensal()">
         </div>
         <div class="gasto-row">
-          <label>Transporte + seg. social</label>
+          <label>Transporte + Segurança Social</label>
           <input type="number" id="gasto-transporte" class="gasto-input" value="60" min="0" step="0.01" oninput="recalcularMensal()">
         </div>
         <div class="gasto-row" style="align-items:flex-start;flex-direction:column;gap:4px;">
@@ -1206,11 +1206,19 @@
           </div>
         </div>
         <div style="margin-top:14px;padding-top:12px;border-top:1px solid #f0ead8;">
-          <div class="result-row highlight">
-            <span class="r-label">Total Gastos Fixos</span>
-            <span class="r-val" id="mensal-gastos-total">612,50 €</span>
+          <div class="result-row">
+            <span class="r-label">Despesas operacionais fixas</span>
+            <span class="r-val" id="mensal-gastos-operacionais">612,50 €</span>
           </div>
-          <div style="font-size:0.78rem;color:var(--text-muted);margin-top:6px;" id="mensal-gastos-semana">≈ 153 €/semana</div>
+          <div class="result-row">
+            <span class="r-label">Salários / pagamentos à equipa</span>
+            <span class="r-val" id="mensal-gastos-equipa">225,00 €</span>
+          </div>
+          <div class="result-row highlight">
+            <span class="r-label">Total de gastos fixos</span>
+            <span class="r-val" id="mensal-gastos-total">837,50 €</span>
+          </div>
+          <div style="font-size:0.78rem;color:var(--text-muted);margin-top:6px;" id="mensal-gastos-semana">≈ 209,38 €/semana</div>
         </div>
       </div>
 
@@ -2324,8 +2332,15 @@ function recalcularMensal() {
   const l  = parseFloat(document.getElementById('gasto-loja').value)         || 0;
   const el = parseFloat(document.getElementById('gasto-elisio').value)       || 0;
   const ro = parseFloat(document.getElementById('gasto-rodrigo').value)      || 0;
-  const totalGastos = c + r + t + l + el + ro;
+  // Classificação dos campos fixos, mantendo as chaves históricas do localStorage:
+  // despesas operacionais = contabilista + renda + transporte/Seg. Social + domínio/loja online
+  // pagamentos à equipa = Elísio + Rodrigo
+  const despesasOperacionaisFixas = c + r + t + l;
+  const pagamentosEquipaFixos = el + ro;
+  const totalGastos = despesasOperacionaisFixas + pagamentosEquipaFixos;
 
+  document.getElementById('mensal-gastos-operacionais').textContent = fmt(despesasOperacionaisFixas);
+  document.getElementById('mensal-gastos-equipa').textContent = fmt(pagamentosEquipaFixos);
   document.getElementById('mensal-gastos-total').textContent  = fmt(totalGastos);
   document.getElementById('mensal-gastos-semana').textContent = `≈ ${fmt(totalGastos / numSemanasAtual)}/semana`;
   document.getElementById('mensal-lucro-gastos').textContent  = fmt(totalGastos);
