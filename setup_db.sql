@@ -657,3 +657,74 @@ ALTER TABLE public.atelier_automacoes_config DISABLE ROW LEVEL SECURITY;
 ALTER TABLE public.atelier_mensagens DISABLE ROW LEVEL SECURITY;
 
 -- (Fim do script)
+-- ELA | Migração financeira e mensalidades de exposição
+-- Executar UMA vez no Supabase SQL Editor. Não apaga dados existentes.
+
+-- 1) Mensalidades individuais por mês (a dívida só desaparece quando marcada paga)
+CREATE TABLE IF NOT EXISTS public.tecidos_mensalidades (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  aluguer_id uuid NOT NULL REFERENCES public.tecidos_aluguer(id) ON DELETE CASCADE,
+  dono_id uuid REFERENCES public.tecidos_donos(id) ON DELETE SET NULL,
+  nome_dono text NOT NULL,
+  posicao text,
+  mes_referencia date NOT NULL,
+  valor numeric(10,2) NOT NULL DEFAULT 5.00 CHECK (valor >= 0),
+  estado text NOT NULL DEFAULT 'pendente' CHECK (estado IN ('pendente','pago')),
+  data_vencimento date NOT NULL,
+  data_pagamento date,
+  metodo_pagamento text,
+  movimento_id uuid,
+  nota text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT tecidos_mensalidade_unica_por_mes UNIQUE (aluguer_id, mes_referencia),
+  CONSTRAINT tecidos_mensalidade_estado_pagamento CHECK
+    ((estado='pendente' AND data_pagamento IS NULL) OR (estado='pago' AND data_pagamento IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_tecidos_mensalidades_estado_vencimento
+  ON public.tecidos_mensalidades(estado, data_vencimento);
+CREATE INDEX IF NOT EXISTS idx_tecidos_mensalidades_mes
+  ON public.tecidos_mensalidades(mes_referencia);
+ALTER TABLE public.tecidos_mensalidades DISABLE ROW LEVEL SECURITY;
+
+-- 2) Livro de movimentos de caixa: separa entrada de dinheiro da natureza contabilística
+CREATE TABLE IF NOT EXISTS public.ela_movimentos_financeiros (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  tipo text NOT NULL CHECK (tipo IN ('recebimento_costura','recebimento_panos','recuperacao_capital','juros','outro_ganho','pagamento')),
+  valor numeric(12,2) NOT NULL CHECK (valor >= 0),
+  data_movimento date NOT NULL,
+  descricao text,
+  metodo_pagamento text,
+  pedido_id uuid REFERENCES public.pedidos(id) ON DELETE SET NULL,
+  mensalidade_id uuid REFERENCES public.tecidos_mensalidades(id) ON DELETE SET NULL,
+  capital numeric(12,2),
+  juros numeric(12,2),
+  origem text NOT NULL DEFAULT 'manual' CHECK (origem IN ('manual','pedido','tecidos')),
+  referencia_externa text,
+  criado_em timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ela_movimentos_data ON public.ela_movimentos_financeiros(data_movimento);
+CREATE INDEX IF NOT EXISTS idx_ela_movimentos_pedido ON public.ela_movimentos_financeiros(pedido_id);
+ALTER TABLE public.ela_movimentos_financeiros DISABLE ROW LEVEL SECURITY;
+
+-- 3) Reconhecimento único da venda por encomenda, independente das prestações
+CREATE TABLE IF NOT EXISTS public.ela_vendas_reconhecidas (
+  pedido_id uuid PRIMARY KEY REFERENCES public.pedidos(id) ON DELETE CASCADE,
+  valor_total numeric(12,2) NOT NULL CHECK (valor_total >= 0),
+  data_reconhecimento date NOT NULL,
+  movimento_inicial_id uuid REFERENCES public.ela_movimentos_financeiros(id) ON DELETE SET NULL,
+  criado_em timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.ela_vendas_reconhecidas DISABLE ROW LEVEL SECURITY;
+
+-- 4) Criar a mensalidade do vencimento atual de cada posição existente.
+-- Não inventa meses anteriores nem marca nada como pago automaticamente.
+INSERT INTO public.tecidos_mensalidades
+  (aluguer_id, dono_id, nome_dono, posicao, mes_referencia, valor, estado, data_vencimento)
+SELECT t.id, t.dono_id, t.nome_dono, t.posicao,
+       date_trunc('month', t.data_vencimento)::date,
+       COALESCE(t.valor_mensal, 5.00), 'pendente', t.data_vencimento
+FROM public.tecidos_aluguer t
+ON CONFLICT (aluguer_id, mes_referencia) DO NOTHING;
+
+-- 5) Segurança: estas tabelas seguem o padrão atual do projeto (RLS desativado).

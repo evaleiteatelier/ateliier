@@ -54,7 +54,7 @@
             <div class="prec-field">
                 <label for="dias-trabalho">Dias de trabalho</label>
                 <input type="number" id="dias-trabalho" min="0" step="0.5" value="1" inputmode="decimal">
-                <div class="prec-help">Cada dia corresponde a 8 horas efetivas de trabalho, das 09:00 às 18:00, com 1 hora de almoço.</div>
+                <div class="prec-help">Cada dia corresponde a 6 horas efetivas de produção.</div>
             </div>
 
             <div class="prec-field">
@@ -82,24 +82,24 @@
                     <div class="prec-row"><span>Tecidos / Materiais</span><strong id="resultado-materiais">0,00 €</strong></div>
                     <div class="prec-divider"></div>
                     <div class="prec-row"><span>Subtotal</span><strong id="resultado-subtotal">0,00 €</strong></div>
-                    <div class="prec-row"><span>Divisor da fórmula</span><strong>0,70</strong></div>
+                    <div class="prec-row"><span>Divisor da fórmula</span><strong>0,80</strong></div>
                 </div>
             </div>
 
             <div class="prec-formula">
                 <strong>Fórmula aplicada</strong><br>
-                Preço Final = (Materiais + (Horas × 4,36 €)) ÷ 0,70
+                Preço Final = (Materiais + (Horas × 10,50 €)) ÷ 0,80
             </div>
-            <p class="prec-note">O cálculo considera 8 horas efetivas por dia (09:00–18:00, com 1 hora de almoço), à taxa de 4,36 €/hora. Se existir uma pausa não incluída no horário efetivo de trabalho, ajusta os dias/horas considerados para refletir apenas as horas trabalhadas.</p>
+            <p class="prec-note">O cálculo considera 6 horas efetivas de produção por dia, à taxa de 10,50 €/hora. O valor de 10,50 €/hora inclui a parcela de custos fixos por hora e a referência de 5 €/hora de mão de obra.</p>
         </section>
     </div>
 </main>
 
 <script>
 (() => {
-    const HORAS_POR_DIA = 8;
-    const VALOR_HORA = 4.36;
-    const DIVISOR = 0.70;
+    const HORAS_POR_DIA = 6;
+    const VALOR_HORA = 10.50;
+    const DIVISOR = 0.80;
 
     const diasInput = document.getElementById('dias-trabalho');
     const materiaisInput = document.getElementById('valor-materiais');
@@ -149,7 +149,7 @@
             `Tecidos / Materiais: ${euro(c.materiais)}`,
             `Mão de obra: ${euro(c.maoObra)}`,
             `Preço final: ${euro(c.precoFinal)}`,
-            'Fórmula: (Materiais + (Horas × 4,36 €)) ÷ 0,70'
+            'Fórmula: (Materiais + (Horas × 10,50 €)) ÷ 0,80'
         ].join('\n');
         try {
             await navigator.clipboard.writeText(texto);

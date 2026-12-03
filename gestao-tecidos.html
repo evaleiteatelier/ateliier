@@ -1326,6 +1326,13 @@
         </table>
       </div>
     </div>
+
+    <!-- HISTÓRICO MENSAL DE MENSALIDADES -->
+    <div class="panel-card tabela-container" style="margin-top:22px;">
+      <div class="panel-head"><h2>Mensalidades da Exposição</h2><span style="font-size:12px;color:#777;">Cada mês fica registado até ser pago</span></div>
+      <div style="overflow-x:auto;"><table><thead><tr><th>Posição / Dono</th><th>Mês</th><th>Vencimento</th><th>Valor</th><th>Estado</th><th>Ação</th></tr></thead>
+      <tbody id="tbody-mensalidades"><tr><td colspan="6" class="empty">A carregar mensalidades...</td></tr></tbody></table></div>
+    </div>
   </div>
 
   <!-- ABA 2: DONOS E CONTAS -->
@@ -1747,6 +1754,77 @@
   // =========================================
   // CARREGAR TECIDOS & ATUALIZAR INTERFACE
   // =========================================
+  let mensalidadesTecidos = [];
+  const dataISO = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const primeiroDiaMes = valor => { const d = new Date(`${valor}T12:00:00`); d.setDate(1); return dataISO(d); };
+
+  async function carregarMensalidadesTecidos() {
+    const tbody = document.getElementById('tbody-mensalidades');
+    if (!tbody) return;
+    const { data, error } = await db.from('tecidos_mensalidades').select('*').order('mes_referencia', { ascending: false }).order('posicao');
+    if (error) {
+      tbody.innerHTML = `<tr><td colspan="6" class="empty" style="color:#b91c1c">Não foi possível carregar. Executa primeiro o ficheiro migracao_financeira_ela.sql no Supabase. (${esc(error.message)})</td></tr>`;
+      return;
+    }
+    mensalidadesTecidos = data || [];
+    // Criar a mensalidade do mês corrente para posições novas/ativas, sem alterar meses anteriores.
+    const hoje = new Date(); const mes = primeiroDiaMes(dataISO(hoje));
+    for (const t of (tecidosAtuais || [])) {
+      const existe = mensalidadesTecidos.some(m => m.aluguer_id === t.id && m.mes_referencia === mes);
+      if (!existe) {
+        const venc = String(t.data_vencimento || `${mes}`).slice(0,10);
+        const { data: criada, error: erroCriacao } = await db.from('tecidos_mensalidades').insert([{
+          aluguer_id:t.id, dono_id:t.dono_id || null, nome_dono:t.nome_dono, posicao:t.posicao,
+          mes_referencia:mes, valor:Number(t.valor_mensal || 5), estado:'pendente', data_vencimento:venc
+        }]).select().maybeSingle();
+        if (!erroCriacao && criada) mensalidadesTecidos.push(criada);
+        else if (erroCriacao && erroCriacao.code !== '23505') console.warn('Mensalidade não criada:', erroCriacao.message);
+      }
+    }
+    renderizarMensalidadesTecidos();
+  }
+
+  function renderizarMensalidadesTecidos() {
+    const tbody = document.getElementById('tbody-mensalidades'); if (!tbody) return;
+    if (!mensalidadesTecidos.length) { tbody.innerHTML='<tr><td colspan="6" class="empty">Ainda não existem mensalidades registadas.</td></tr>'; return; }
+    tbody.innerHTML = mensalidadesTecidos.map(m => {
+      const pendente = m.estado !== 'pago';
+      const mesLabel = new Date(`${m.mes_referencia}T12:00:00`).toLocaleDateString('pt-PT',{month:'long',year:'numeric'});
+      return `<tr><td><strong>${esc(m.posicao || '—')}</strong><div class="valor-meta">${esc(m.nome_dono)}</div></td><td>${esc(mesLabel)}</td><td>${formatarData(m.data_vencimento)}</td><td>${Number(m.valor).toFixed(2).replace('.',',')} €</td><td><span class="status-badge ${pendente?'status-atrasado':'status-ok'}">${pendente?'Em dívida':'Pago'}</span>${m.data_pagamento?`<div class="valor-meta">Pago em ${formatarData(m.data_pagamento)}</div>`:''}</td><td>${pendente?`<button type="button" class="btn-acertar" onclick="marcarMensalidadePaga('${m.id}')">Marcar como paga</button>`:'—'}</td></tr>`;
+    }).join('');
+  }
+
+  async function marcarMensalidadePaga(id) {
+    const m = mensalidadesTecidos.find(x => x.id === id); if (!m || m.estado === 'pago') return;
+    const hoje = dataISO(new Date());
+    const valor = Number(m.valor || 0);
+    const metodo = prompt('Método de pagamento (Dinheiro, MB WAY, Multibanco ou outro):', '');
+    if (metodo === null) return;
+    const { data: movimento, error: erroMov } = await db.from('ela_movimentos_financeiros').insert([{
+      tipo:'recebimento_panos', valor, data_movimento:hoje,
+      descricao:`Mensalidade da exposição — ${m.nome_dono} — ${m.posicao} — ${m.mes_referencia}`,
+      metodo_pagamento:metodo.trim() || null, mensalidade_id:id, origem:'tecidos'
+    }]).select().maybeSingle();
+    if (erroMov) { alert('Não foi possível registar o recebimento financeiro. Confirma que executaste migracao_financeira_ela.sql. '+erroMov.message); return; }
+    const { error } = await db.from('tecidos_mensalidades').update({estado:'pago',data_pagamento:hoje,metodo_pagamento:metodo.trim() || null,movimento_id:movimento?.id || null,updated_at:new Date().toISOString()}).eq('id',id).eq('estado','pendente');
+    if (error) { alert('O movimento foi registado, mas não foi possível atualizar a mensalidade. Contacta o suporte antes de repetir para evitar duplicação. '+error.message); return; }
+    // Depois do pagamento, cria a mensalidade seguinte sem tocar nas anteriores.
+    const aluguer = (tecidosAtuais || []).find(t => t.id === m.aluguer_id);
+    const base = new Date(`${m.mes_referencia}T12:00:00`); base.setMonth(base.getMonth()+1);
+    const proximoMes = primeiroDiaMes(dataISO(base));
+    const diaVenc = new Date(`${m.data_vencimento}T12:00:00`); diaVenc.setMonth(diaVenc.getMonth()+1);
+    const proximoVenc = dataISO(diaVenc);
+    const { error: erroProxima } = await db.from('tecidos_mensalidades').insert([{
+      aluguer_id:m.aluguer_id, dono_id:m.dono_id || null, nome_dono:m.nome_dono, posicao:m.posicao,
+      mes_referencia:proximoMes, valor, estado:'pendente', data_vencimento:proximoVenc
+    }]);
+    if (erroProxima && erroProxima.code !== '23505') console.warn('Próxima mensalidade não criada:', erroProxima.message);
+    if (aluguer) await db.from('tecidos_aluguer').update({data_pagamento:hoje,data_vencimento:proximoVenc}).eq('id',aluguer.id);
+    await carregarTecidos();
+    mostrarToastTec('Mensalidade marcada como paga e recebimento registado.');
+  }
+  window.marcarMensalidadePaga = marcarMensalidadePaga;
+
   async function carregarTecidos() {
     const tbody = document.getElementById('tbody-tecidos');
     if (tbody) {
@@ -1764,6 +1842,7 @@
       String(a.posicao).localeCompare(String(b.posicao), undefined, { numeric: true, sensitivity: 'base' })
     );
     atualizarInterface();
+    await carregarMensalidadesTecidos();
   }
 
   function atualizarInterface() {
@@ -2231,25 +2310,17 @@
   }
 
   async function renovarMensalidade(id, dataVencAtual) {
-    const confirmar = window.mostrarConfirmacao
-      ? await window.mostrarConfirmacao("Confirmar pagamento da mensalidade e adicionar +1 mês?", "Renovar Mensalidade", "check", "Renovar", "Cancelar")
-      : confirm("Confirmar renovação de +1 mês?");
-
-    if (!confirmar) return;
-
-    const d = new Date(dataVencAtual);
-    d.setMonth(d.getMonth() + 1);
-    const novoVenc = d.toISOString().split('T')[0];
-
-    const { error } = await db.from('tecidos_aluguer').update({
-      data_vencimento: novoVenc
-    }).eq('id', id);
-
-    if (error) {
-      window.mostrarAviso?.("Erro ao renovar: " + esc(error.message), "Erro", "error") || alert("Erro: " + error.message);
-    } else {
-      await carregarTecidos();
+    // A renovação da data não significa que houve pagamento.
+    const mensalidade = (mensalidadesTecidos || []).find(m => m.aluguer_id === id && m.estado === 'pendente');
+    if (mensalidade) {
+      alert('Esta posição tem uma mensalidade em dívida. Marca o mês como pago na secção “Mensalidades da Exposição” apenas depois de receberes o dinheiro. A data de vencimento não será avançada automaticamente.');
+      return;
     }
+    const d = new Date(`${dataVencAtual}T12:00:00`); d.setMonth(d.getMonth()+1);
+    const novoVenc = dataISO(d);
+    const { error } = await db.from('tecidos_aluguer').update({ data_vencimento: novoVenc }).eq('id', id);
+    if (error) { alert('Erro ao atualizar vencimento: '+error.message); return; }
+    await carregarTecidos();
   }
 
   async function apagarTecido(id, pos) {

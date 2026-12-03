@@ -1204,6 +1204,10 @@
             <label>Rodrigo</label>
             <input type="number" id="gasto-rodrigo" class="gasto-input" value="125" min="0" step="0.01" oninput="recalcularMensal()">
           </div>
+          <div class="gasto-row">
+            <label>Eletricidade</label>
+            <input type="number" id="gasto-eletricidade" class="gasto-input" value="20" min="0" step="0.01" oninput="recalcularMensal()">
+          </div>
         </div>
         <div style="margin-top:14px;padding-top:12px;border-top:1px solid #f0ead8;">
           <div class="result-row">
@@ -1522,6 +1526,7 @@ function capturarSnapshotMensal() {
     gastoLojaNota:     document.getElementById('gasto-loja-nota').value,
     gastoElisio:       document.getElementById('gasto-elisio').value,
     gastoRodrigo:      document.getElementById('gasto-rodrigo').value,
+    gastoEletricidade: document.getElementById('gasto-eletricidade').value,
     nota:              document.getElementById('nota-mensal').value,
   });
 }
@@ -1996,7 +2001,35 @@ function navegarSemana(delta) {
 // CHAVES STORAGE
 // ═══════════════════════════════════════════
 function chaveSemana(n) { return `contas_${mesAtual}_s${n}`; }
-function chaveMensal()  { return `contas_${mesAtual}_mensal`; }
+
+// Reconhece uma encomenda uma única vez: na semana do primeiro recebimento
+// associado ao pedido. Os recebimentos continuam a ser tratados como caixa.
+function obterVendasReconhecidasSemana(semanaNumero) {
+  const primeiros = new Map();
+  // Procura em todos os meses guardados para não reconhecer novamente
+  // uma encomenda cuja primeira prestação foi recebida num mês anterior.
+  for (let k = 0; k < localStorage.length; k++) {
+    const chave = localStorage.key(k) || '';
+    if (!/^contas_\d{4}-\d{2}_s\d+$/.test(chave)) continue;
+    let d = {}; try { d = JSON.parse(localStorage.getItem(chave) || '{}'); } catch(e) {}
+    (d.encomendas || []).forEach(e => {
+      const id = e.pedidoId || '';
+      const valor = Number(e.valor) || 0;
+      if (!id || valor <= 0 || !e.data) return;
+      const atual = primeiros.get(id);
+      if (!atual || e.data < atual.data) primeiros.set(id, {data:e.data});
+    });
+  }
+  let total = 0;
+  const [ano, mes] = mesAtual.split('-').map(Number);
+  primeiros.forEach((primeiro, id) => {
+    const [a, m, dia] = primeiro.data.split('-').map(Number);
+    if (a !== ano || m !== mes || semanaDoDia(ano, mes, dia) !== semanaNumero) return;
+    const pedido = pedidosFinanceirosCache.find(p => p.id === id);
+    if (pedido) total += Number(pedido.preco_final ?? pedido.preco_total ?? 0) || 0;
+  });
+  return total;
+}function chaveMensal()  { return `contas_${mesAtual}_mensal`; }
 const CHAVE_DIVIDAS = 'contas_dividas_global';
 
 // ═══════════════════════════════════════════
@@ -2023,12 +2056,16 @@ function filtrarEncomendas(termo) {
     item.style.display = (!t || nome.includes(t)) ? '' : 'none';
   });
 }
-function adicionarEncomenda(nome = '', valor = '', data = '', autoSync = false, metodo = '') {
+function adicionarEncomenda(nome = '', valor = '', data = '', autoSync = false, metodo = '', pedidoId = '') {
   const li = document.createElement('li');
   li.className = 'enc-item' + (autoSync ? ' enc-auto' : '');
   if (autoSync) li.dataset.autoSync = '1';
   li.innerHTML = `
     <input type="text"   class="enc-nome"  placeholder="Nome do cliente" value="${esc(nome)}" oninput="recalcular()">
+    <select class="enc-pedido-id" title="Associar à encomenda do site" onchange="const p=pedidosFinanceirosCache.find(x=>x.id===this.value);if(p){this.closest('.enc-item').querySelector('.enc-nome').value=p.nome||'';}recalcular()">
+      <option value="">— Associar encomenda —</option>
+      ${pedidosFinanceirosCache.map(p => `<option value="${esc(p.id)}" ${p.id===pedidoId?'selected':''}>${esc(p.nome || 'Cliente')} · ${Number(p.preco_final ?? p.preco_total ?? 0).toFixed(2)} € · ${esc(p.id.slice(0,8))}</option>`).join('')}
+    </select>
     <input type="date"   class="enc-data"  value="${data}">
     <input type="number" class="enc-valor" placeholder="0,00" value="${valor}" min="0" step="0.01" oninput="recalcular()">
     <select class="metodo-select enc-metodo" oninput="recalcular()">${opcoesMetodoPagamento(metodo)}</select>
@@ -2059,6 +2096,7 @@ function adicionarGastoDia(data = '', desc = '', val = '', tag = '') {
 // TAGS DE GASTOS (aba Gerir Gastos)
 // ═══════════════════════════════════════════
 let tagsGastos = [];
+let pedidosFinanceirosCache = [];
 
 async function carregarTagsGastos() {
   const db = window.supabaseClient;
@@ -2280,8 +2318,11 @@ function recalcular() {
   let totalPDiv = 0;
   document.querySelectorAll('.pdiv-val').forEach(i => totalPDiv += parseFloat(i.value) || 0);
 
-  // Saldo a distribuir = encomendas + recebimentos de dívidas - gastos do dia
-  const saldo = totalEnc + totalPDiv - totalGastos;
+  // Caixa recebido não é automaticamente lucro. Só reconhecemos o valor total
+  // de cada encomenda uma vez, na semana do primeiro recebimento associado.
+  const vendasReconhecidas = obterVendasReconhecidasSemana(semanaAtual);
+  const saldo = vendasReconhecidas - totalGastos;
+  const caixaRecebido = totalEnc + totalPDiv - totalGastos;
 
   const atelierV = saldo * pctA / 100;
   const salarioV = saldo * pctS / 100;
@@ -2289,6 +2330,10 @@ function recalcular() {
   const liquido  = atelierV;
 
   document.getElementById('res-total').textContent   = fmt(totalEnc);
+  const lblVendasReconhecidas = document.getElementById('res-vendas-reconhecidas');
+  if (lblVendasReconhecidas) lblVendasReconhecidas.textContent = fmt(vendasReconhecidas);
+  const lblCaixaDisponivel = document.getElementById('res-caixa-disponivel');
+  if (lblCaixaDisponivel) lblCaixaDisponivel.textContent = fmt(caixaRecebido);
   document.getElementById('res-atelier').textContent = fmt(atelierV);
   document.getElementById('res-salario').textContent = fmt(salarioV);
   document.getElementById('res-weza').textContent    = fmt(wezaV);
@@ -2332,10 +2377,11 @@ function recalcularMensal() {
   const l  = parseFloat(document.getElementById('gasto-loja').value)         || 0;
   const el = parseFloat(document.getElementById('gasto-elisio').value)       || 0;
   const ro = parseFloat(document.getElementById('gasto-rodrigo').value)      || 0;
+  const eletricidade = parseFloat(document.getElementById('gasto-eletricidade').value) || 0;
   // Classificação dos campos fixos, mantendo as chaves históricas do localStorage:
   // despesas operacionais = contabilista + renda + transporte/Seg. Social + domínio/loja online
   // pagamentos à equipa = Elísio + Rodrigo
-  const despesasOperacionaisFixas = c + r + t + l;
+  const despesasOperacionaisFixas = c + r + t + l + eletricidade;
   const pagamentosEquipaFixos = el + ro;
   const totalGastos = despesasOperacionaisFixas + pagamentosEquipaFixos;
 
@@ -2375,15 +2421,17 @@ function recalcularMensal() {
         const tag = (g.tag && g.tag.trim()) ? g.tag.trim() : 'Sem categoria';
         gastosPorTag[tag] = (gastosPorTag[tag] || 0) + (parseFloat(g.valor) || 0);
       });
-      // Saldo = encomendas + recebimentos de dívidas - gastos variáveis
-      const saldoSemana = tot + pdivV - gastosV;
+      // Resultado semanal: venda reconhecida uma vez menos custos variáveis.
+      // Pagamentos de dívidas e prestações posteriores são apenas movimentos de caixa.
+      const vendaReconhecidaSemana = obterVendasReconhecidasSemana(i);
+      const saldoSemana = vendaReconhecidaSemana - gastosV;
       aV = saldoSemana * pA / 100;
       sV = saldoSemana * pS / 100;
       wV = saldoSemana * pW / 100;
     }
 
     totalAtelier += aV; totalSalario += sV; totalWeza += wV;
-    totalPDivMes += pdivV; totalGastosVarMes += gastosV; totalGanhosMes += tot;
+    totalPDivMes += pdivV; totalGastosVarMes += gastosV; totalGanhosMes += obterVendasReconhecidasSemana(i);
     receitasPorSemana.push(parseFloat(((aV + sV)).toFixed(2)));
     gastosPorSemana.push(parseFloat(gastosV.toFixed(2)));
 
@@ -2657,6 +2705,7 @@ function dadosSemanaAtual() {
       valor:     item.querySelector('.enc-valor').value,
       data:      item.querySelector('.enc-data') ? item.querySelector('.enc-data').value : '',
       autoSync:  item.dataset.autoSync === '1',
+      pedidoId: item.querySelector('.enc-pedido-id') ? item.querySelector('.enc-pedido-id').value : '',
       metodo:    item.querySelector('.enc-metodo') ? item.querySelector('.enc-metodo').value : '',
     });
   });
@@ -2789,7 +2838,7 @@ function carregarSemana(n) {
     document.getElementById('pct-salario').value = d.pctSalario ?? 15;
     document.getElementById('pct-weza').value    = d.pctWeza    ?? 10;
     document.getElementById('nota-semana').value = d.nota       || '';
-    (d.encomendas       || []).forEach(e => adicionarEncomenda(e.nome, e.valor, e.data || '', e.autoSync || false, e.metodo || ''));
+    (d.encomendas       || []).forEach(e => adicionarEncomenda(e.nome, e.valor, e.data || '', e.autoSync || false, e.metodo || '', e.pedidoId || ''));
     (d.pagamentosDivida || []).forEach(p => adicionarPagDivida(p.descricao, p.valor, p.data || '', p.dividaKey || '', p.ref || '', p.metodo || ''));
     (d.gastos           || []).forEach(g => adicionarGastoDia(g.data, g.descricao, g.valor, g.tag || ''));
   } else {
@@ -2816,6 +2865,7 @@ function guardarMensal(silencioso = false) {
     gastoLojaNota:     document.getElementById('gasto-loja-nota').value,
     gastoElisio:       parseFloat(document.getElementById('gasto-elisio').value)       || 0,
     gastoRodrigo:      parseFloat(document.getElementById('gasto-rodrigo').value)      || 0,
+    gastoEletricidade: parseFloat(document.getElementById('gasto-eletricidade').value) || 0,
     nota:              document.getElementById('nota-mensal').value,
   };
   localStorage.setItem(chaveMensal(), JSON.stringify(dados));
@@ -2835,6 +2885,7 @@ function carregarMensal() {
     document.getElementById('gasto-loja-nota').value    = d.gastoLojaNota     || '';
     document.getElementById('gasto-elisio').value       = d.gastoElisio       ?? 100;
     document.getElementById('gasto-rodrigo').value      = d.gastoRodrigo      ?? 125;
+    document.getElementById('gasto-eletricidade').value = d.gastoEletricidade ?? 20;
     document.getElementById('nota-mensal').value        = d.nota              || '';
   } else {
     document.getElementById('gasto-contabilista').value = 50;
@@ -2844,6 +2895,7 @@ function carregarMensal() {
     document.getElementById('gasto-loja-nota').value    = '';
     document.getElementById('gasto-elisio').value       = 100;
     document.getElementById('gasto-rodrigo').value      = 125;
+    document.getElementById('gasto-eletricidade').value = 20;
     document.getElementById('nota-mensal').value        = '';
   }
   recalcularMensal();
@@ -3287,6 +3339,19 @@ function renderizarGrafico() {
 
 // ═══════════════════════════════════════════
 // SINCRONIZAÇÃO COM SUPABASE
+
+async function carregarPedidosParaAssociacaoFinanceira() {
+  const db = window.supabaseClient; if (!db) return;
+  const { data, error } = await db.from('pedidos').select('id,nome,preco_final,preco_total').order('data_pedido',{ascending:false}).limit(300);
+  if (error) { console.warn('Não foi possível carregar encomendas para associação:', error.message); return; }
+  pedidosFinanceirosCache = data || [];
+  document.querySelectorAll('.enc-item .enc-pedido-id').forEach(sel => {
+    const atual = sel.value;
+    sel.innerHTML = `<option value="">— Associar encomenda —</option>` + pedidosFinanceirosCache.map(p => `<option value="${esc(p.id)}">${esc(p.nome || 'Cliente')} · ${Number(p.preco_final ?? p.preco_total ?? 0).toFixed(2)} € · ${esc(p.id.slice(0,8))}</option>`).join('');
+    sel.value = atual;
+  });
+}
+
 // Cada pagamento vai automaticamente para a semana de calendário
 // (Segunda-Domingo, recortada ao mês) a que a sua data pertence.
 // ═══════════════════════════════════════════
@@ -3303,7 +3368,15 @@ async function sincronizarComLoja() {
 
     const { data: pedidos, error } = await db
       .from('pedidos')
-      .select('nome, pagamentos, valor_adiantado, data_real, data_pedido');
+      .select('id, nome, pagamentos, valor_adiantado, data_real, data_pedido, preco_final, preco_total');
+
+    pedidosFinanceirosCache = pedidos || [];
+    document.querySelectorAll('.enc-item').forEach(item => {
+      const sel = item.querySelector('.enc-pedido-id'); if (!sel) return;
+      const atual = sel.value;
+      sel.innerHTML = `<option value="">— Associar encomenda —</option>` + pedidosFinanceirosCache.map(p => `<option value="${esc(p.id)}">${esc(p.nome || 'Cliente')} · ${Number(p.preco_final ?? p.preco_total ?? 0).toFixed(2)} € · ${esc(p.id.slice(0,8))}</option>`).join('');
+      sel.value = atual;
+    });
 
     if (error) throw error;
 
@@ -3330,6 +3403,7 @@ async function sincronizarComLoja() {
           valor:    pag.valor,
           data:     pag.data,
           autoSync: true,
+          pedidoId: p.id,
           metodo:   pag.metodo || '',
         });
       });
@@ -3354,6 +3428,8 @@ async function sincronizarComLoja() {
     if (btn) btn.classList.remove('loading');
   }
 }
+
+carregarPedidosParaAssociacaoFinanceira();
 </script>
 </body>
 </html>
