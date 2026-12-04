@@ -950,6 +950,10 @@
             </span>
             <span class="tab-active-dot"></span>
           </button>
+          <button type="button" class="tab-btn" data-tab="lucro" onclick="mudarTab('lucro', this)">
+            <span class="tab-btn-left"><svg viewBox="0 0 24 24"><path d="M3 3v18h18"></path><path d="m7 14 4-4 3 3 6-7"></path></svg><span>Lucro</span></span>
+            <span class="tab-active-dot"></span>
+          </button>
           <button type="button" class="tab-btn" data-tab="grafico" onclick="mudarTab('grafico', this)">
             <span class="tab-btn-left">
               <svg viewBox="0 0 24 24"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>
@@ -1212,7 +1216,7 @@
         <div style="margin-top:14px;padding-top:12px;border-top:1px solid #f0ead8;">
           <div class="result-row">
             <span class="r-label">Despesas operacionais fixas</span>
-            <span class="r-val" id="mensal-gastos-operacionais">612,50 €</span>
+            <span class="r-val" id="mensal-gastos-operacionais">632,50 €</span>
           </div>
           <div class="result-row">
             <span class="r-label">Salários / pagamentos à equipa</span>
@@ -1220,7 +1224,7 @@
           </div>
           <div class="result-row highlight">
             <span class="r-label">Total de gastos fixos</span>
-            <span class="r-val" id="mensal-gastos-total">837,50 €</span>
+            <span class="r-val" id="mensal-gastos-total">857,50 €</span>
           </div>
           <div style="font-size:0.78rem;color:var(--text-muted);margin-top:6px;" id="mensal-gastos-semana">≈ 209,38 €/semana</div>
         </div>
@@ -1394,6 +1398,33 @@
   <!-- ══════════════════════════════════════
        ABA GRÁFICO
   ══════════════════════════════════════ -->
+  <div id="tab-lucro" class="tab-content">
+    <div class="card" style="margin-bottom:16px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+        <div><p class="card-title" style="margin-bottom:4px;">Análise do Lucro</p><p style="margin:0;color:var(--text-muted);font-size:.85rem;">Resultados do mês selecionado, com custos fixos e variáveis.</p></div>
+        <button type="button" class="btn-sync" onclick="guardarSnapshotLucro(true)">Guardar resultado do mês</button>
+      </div>
+      <div id="lucro-resumo-cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-top:18px;"></div>
+      <div id="lucro-distribuicao" style="display:flex;gap:18px;flex-wrap:wrap;margin-top:16px;padding-top:14px;border-top:1px solid #eee;"></div>
+    </div>
+    <div class="card" style="margin-bottom:16px;">
+      <p class="card-title">Evolução mensal</p>
+      <div style="height:320px;position:relative;"><canvas id="grafico-lucro-evolucao"></canvas></div>
+    </div>
+    <div class="card" style="margin-bottom:16px;">
+      <p class="card-title">Comparar dois meses</p>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:14px;">
+        <label>Mês A <select id="lucro-mes-a" onchange="renderizarPainelLucro()"></select></label>
+        <label>Mês B <select id="lucro-mes-b" onchange="renderizarPainelLucro()"></select></label>
+      </div>
+      <div id="lucro-comparacao"></div>
+    </div>
+    <div class="card">
+      <p class="card-title">Histórico mensal guardado</p>
+      <div id="lucro-historico"></div>
+    </div>
+  </div>
+
   <div id="tab-grafico" class="tab-content">
 
     <!-- Seletor de ano -->
@@ -1810,6 +1841,7 @@ function keyParaLabel(key) {
 }
 
 const TITULOS_ABAS_CONTAS = {
+  lucro: 'Lucro',
   semanal: 'Semanal',
   mensal: 'Mensal',
   dividas: 'Dívidas',
@@ -1953,6 +1985,7 @@ function selecionarMes(key) {
   carregarSemana(semanaAtual);
   carregarMensal();
   sincronizarComLoja();
+  if (document.getElementById('tab-lucro')?.classList.contains('active')) renderizarPainelLucro();
 }
 
 // ═══════════════════════════════════════════
@@ -1978,6 +2011,7 @@ function mudarTab(tab, btn) {
   }
   if (tab === 'grafico') { carregarMetas(); graficoAno = parseInt(mesAtual.split('-')[0]); document.getElementById('grafico-ano-label').textContent = graficoAno; renderizarGrafico(); }
   if (tab === 'gerirgastos') renderizarTagsGastosLista();
+  if (tab === 'lucro') { renderizarPainelLucro(); carregarHistoricoLucroSupabase(); }
 }
 
 function mudarSemana(n, btn) {
@@ -1997,6 +2031,88 @@ function navegarSemana(delta) {
   mudarSemana(alvo, btns[alvo - 1]);
 }
 
+// ── Lucro: histórico e análise mensal ──
+function obterCustosFixosMesAtual() {
+  const ids=['gasto-contabilista','gasto-renda','gasto-transporte','gasto-loja','gasto-elisio','gasto-rodrigo','gasto-eletricidade'];
+  const defaults=[50,500,60,2.5,100,125,20];
+  return ids.reduce((sum,id,i)=>{const el=document.getElementById(id);if(el)return sum+(Number(el.value)||0);const d=JSON.parse(localStorage.getItem(chaveMensal())||'{}');const keys=['gastoContabilista','gastoRenda','gastoTransporte','gastoLoja','gastoElisio','gastoRodrigo','gastoEletricidade'];return sum+Number(d[keys[i]]??defaults[i]);},0);
+}
+function calcularResumoLucroMes(key) {
+  const [ano, mes] = key.split('-').map(Number);
+  const n = numSemanasDoMes(ano, mes);
+  let faturacao = 0, variaveis = 0, recebimentos = 0, saidas = 0;
+  for (let i=1;i<=n;i++) {
+    const raw=localStorage.getItem(`contas_${key}_s${i}`); if(!raw) continue;
+    const d=JSON.parse(raw);
+    variaveis += (d.gastos||[]).reduce((a,g)=>a+(Number(g.valor)||0),0);
+    recebimentos += (d.encomendas||[]).reduce((a,e)=>a+(Number(e.valor)||0),0);
+    recebimentos += (d.pagamentosDivida||[]).reduce((a,e)=>a+(Number(e.valor)||0),0);
+  }
+  const mensalRaw=localStorage.getItem(`contas_${key}_mensal`);
+  const m=mensalRaw?JSON.parse(mensalRaw):{};
+  const fixos=Number(m.gastoContabilista??50)+Number(m.gastoRenda??500)+Number(m.gastoTransporte??60)+Number(m.gastoLoja??2.5)+Number(m.gastoElisio??100)+Number(m.gastoRodrigo??125)+Number(m.gastoEletricidade??20);
+  // Reconhecimento único por pedido: localizar a primeira prestação associada em qualquer mês.
+  const primeiros=new Map();
+  for(let k=0;k<localStorage.length;k++){
+    const ck=localStorage.key(k)||''; if(!/^contas_\d{4}-\d{2}_s\d+$/.test(ck)) continue;
+    let d={};try{d=JSON.parse(localStorage.getItem(ck)||'{}')}catch(e){}
+    (d.encomendas||[]).forEach(e=>{if(!e.pedidoId||!e.data||(Number(e.valor)||0)<=0)return;const cur=primeiros.get(e.pedidoId);if(!cur||e.data<cur.data)primeiros.set(e.pedidoId,{data:e.data});});
+  }
+  if (vendasReconhecidasCache && vendasReconhecidasCache.size) {
+    vendasReconhecidasCache.forEach(v=>{if(String(v.data_reconhecimento||'').startsWith(key))faturacao+=Number(v.valor_total)||0;});
+  } else {
+    const ids=[];primeiros.forEach((v,id)=>{if(v.data.startsWith(key))ids.push(id)});
+    const pedidos=pedidosFinanceirosCache||[];
+    faturacao=ids.reduce((sum,id)=>{const p=pedidos.find(x=>x.id===id);return sum+(p?Number(p.preco_final??p.preco_total??0):0)},0);
+  }
+  // Para pedidos não associados, não inferir vendas a partir de prestações: ficam fora da faturação até associação.
+  let juros=0;
+  for(let i=1;i<=n;i++){const raw=localStorage.getItem(`contas_${key}_s${i}`);if(!raw)continue;const d=JSON.parse(raw);juros+=(d.pagamentosDivida||[]).reduce((a,p)=>a+Math.min(Number(p.juros)||0,Number(p.valor)||0),0);}
+  const lucro=faturacao+juros-variaveis-fixos;
+  const pctsRaw=localStorage.getItem(`contas_${key}_s1`);const pct=pctsRaw?JSON.parse(pctsRaw):{};
+  const base=Math.max(0,lucro);
+  return {key,faturacao,variaveis,fixos,despesas:variaveis+fixos,lucro,percentagem:faturacao>0?lucro/faturacao*100:0,atelier:base*(Number(pct.pctAtelier??75)/100),eva:base*(Number(pct.pctSalario??15)/100),weza:base*(Number(pct.pctWeza??10)/100),caixa:recebimentos-variaveis};
+}
+async function guardarSnapshotLucro(silencioso=false){
+  guardarEstadoAtual(); guardarMensal(true);
+  const key=mesAtual;const resumo=calcularResumoLucroMes(key);const guardadoEm=new Date().toISOString();
+  const hist=JSON.parse(localStorage.getItem('ela_lucro_historico')||'{}');
+  hist[key]={...resumo,guardadoEm};localStorage.setItem('ela_lucro_historico',JSON.stringify(hist));
+  const db=window.supabaseClient;
+  if(db){const {error}=await db.from('ela_resumos_mensais').upsert({mes_referencia:`${key}-01`,faturacao:resumo.faturacao,despesas_variaveis:resumo.variaveis,custos_fixos:resumo.fixos,lucro_liquido:resumo.lucro,percentagem_lucro:resumo.percentagem,atelier_75:resumo.atelier,eva_15:resumo.eva,weza_10:resumo.weza,guardado_em:guardadoEm},{onConflict:'mes_referencia'});if(error){console.warn('Resumo mensal não sincronizado com Supabase:',error.message);if(!silencioso)mostrarToast('Guardado neste dispositivo; falhou a cópia Supabase.');return;}}
+  if(!silencioso)mostrarToast('Resultado mensal guardado.');renderizarPainelLucro();
+}
+let chartLucroInstance=null;
+async function carregarHistoricoLucroSupabase(){
+  const db=window.supabaseClient;if(!db)return;
+  const {data,error}=await db.from('ela_resumos_mensais').select('*').order('mes_referencia');
+  if(error){console.warn('Histórico mensal Supabase indisponível:',error.message);return;}
+  const hist=JSON.parse(localStorage.getItem('ela_lucro_historico')||'{}');
+  (data||[]).forEach(r=>{const key=String(r.mes_referencia).slice(0,7);hist[key]={key,faturacao:Number(r.faturacao)||0,variaveis:Number(r.despesas_variaveis)||0,fixos:Number(r.custos_fixos)||0,despesas:(Number(r.despesas_variaveis)||0)+(Number(r.custos_fixos)||0),lucro:Number(r.lucro_liquido)||0,percentagem:Number(r.percentagem_lucro)||0,atelier:Number(r.atelier_75)||0,eva:Number(r.eva_15)||0,weza:Number(r.weza_10)||0,guardadoEm:r.guardado_em};});
+  localStorage.setItem('ela_lucro_historico',JSON.stringify(hist));renderizarPainelLucro();
+}
+function renderizarPainelLucro(){
+  if(!document.getElementById('lucro-resumo-cards'))return;
+  const resumo=calcularResumoLucroMes(mesAtual);
+  const cards=[['Faturação',resumo.faturacao],['Despesas variáveis',resumo.variaveis],['Custos fixos',resumo.fixos],['Lucro líquido',resumo.lucro],['Margem',resumo.percentagem,'%']];
+  document.getElementById('lucro-resumo-cards').innerHTML=cards.map(([l,v,s=''])=>`<div style="padding:14px;border:1px solid #eee;border-radius:10px;"><div style="font-size:.78rem;color:var(--text-muted);">${l}</div><div style="font-size:1.2rem;font-weight:700;margin-top:5px;">${s==='%'?Number(v).toFixed(1)+'%':fmt(v)}</div></div>`).join('');
+  document.getElementById('lucro-distribuicao').innerHTML=[['Atelier 75%',resumo.atelier],['Eva 15%',resumo.eva],['Weza 10%',resumo.weza]].map(([l,v])=>`<div><small style="color:var(--text-muted)">${l}</small><div style="font-weight:700">${fmt(v)}</div></div>`).join('');
+  const historico=JSON.parse(localStorage.getItem('ela_lucro_historico')||'{}');
+  const chaves=new Set([...Object.keys(historico),mesAtual]);
+  const lista=[...chaves].sort();
+  const labels=lista.map(k=>{const [a,m]=k.split('-');return `${NOMES_MESES[Number(m)-1]} ${a}`});
+  const vals=lista.map(k=>historico[k]||calcularResumoLucroMes(k));
+  const ctx=document.getElementById('grafico-lucro-evolucao')?.getContext('2d');
+  if(ctx&&window.Chart){if(chartLucroInstance)chartLucroInstance.destroy();chartLucroInstance=new Chart(ctx,{type:'line',data:{labels,datasets:[{label:'Faturação',data:vals.map(x=>x.faturacao),borderColor:'#d4af37',tension:.25},{label:'Despesas',data:vals.map(x=>x.despesas),borderColor:'#d97706',tension:.25},{label:'Lucro líquido',data:vals.map(x=>x.lucro),borderColor:'#2e7d32',tension:.25}]},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},scales:{y:{beginAtZero:true}}}})}
+  const opts=lista.map(k=>`<option value="${k}">${k}</option>`).join('');
+  ['lucro-mes-a','lucro-mes-b'].forEach((id,i)=>{const el=document.getElementById(id);if(el){const old=el.value;el.innerHTML=opts;el.value=lista.includes(old)?old:(i?lista[lista.length-1]:lista[Math.max(0,lista.length-2)]);}});
+  const a=calcularResumoGuardado(document.getElementById('lucro-mes-a')?.value||mesAtual,historico),b=calcularResumoGuardado(document.getElementById('lucro-mes-b')?.value||mesAtual,historico);
+  const rows=[['Faturação','faturacao'],['Despesas','despesas'],['Lucro','lucro']];
+  document.getElementById('lucro-comparacao').innerHTML=rows.map(([l,k])=>{const dif=b[k]-a[k],pct=a[k]!==0?dif/Math.abs(a[k])*100:null;return `<div style="display:flex;justify-content:space-between;padding:10px 0;border-bottom:1px solid #eee;gap:12px;"><b>${l}</b><span>${fmt(a[k])} → ${fmt(b[k])}</span><strong style="color:${dif>=0?'var(--green)':'var(--red)'}">${dif>=0?'+':''}${fmt(dif)} ${pct===null?'':`(${pct.toFixed(1)}%)`}</strong></div>`}).join('');
+  document.getElementById('lucro-historico').innerHTML=lista.map(k=>{const v=historico[k]||calcularResumoLucroMes(k);return `<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #eee;"><span>${k}</span><span>${fmt(v.faturacao)} faturação · ${fmt(v.lucro)} lucro ${historico[k]?'· Guardado':'· Atual'}</span></div>`}).join('');
+}
+function calcularResumoGuardado(key,hist){return hist[key]||calcularResumoLucroMes(key)}
+
 // ═══════════════════════════════════════════
 // CHAVES STORAGE
 // ═══════════════════════════════════════════
@@ -2005,6 +2121,17 @@ function chaveSemana(n) { return `contas_${mesAtual}_s${n}`; }
 // Reconhece uma encomenda uma única vez: na semana do primeiro recebimento
 // associado ao pedido. Os recebimentos continuam a ser tratados como caixa.
 function obterVendasReconhecidasSemana(semanaNumero) {
+  if (vendasReconhecidasCache.size) {
+    let totalPersistido = 0;
+    const [aa, mm] = mesAtual.split('-').map(Number);
+    vendasReconhecidasCache.forEach(v => {
+      const dt = String(v.data_reconhecimento || '');
+      if (!dt.startsWith(mesAtual)) return;
+      const dia = Number(dt.slice(8,10));
+      if (semanaDoDia(aa, mm, dia) === semanaNumero) totalPersistido += Number(v.valor_total) || 0;
+    });
+    return totalPersistido;
+  }
   const primeiros = new Map();
   // Procura em todos os meses guardados para não reconhecer novamente
   // uma encomenda cuja primeira prestação foi recebida num mês anterior.
@@ -2097,6 +2224,7 @@ function adicionarGastoDia(data = '', desc = '', val = '', tag = '') {
 // ═══════════════════════════════════════════
 let tagsGastos = [];
 let pedidosFinanceirosCache = [];
+let vendasReconhecidasCache = new Map();
 
 async function carregarTagsGastos() {
   const db = window.supabaseClient;
@@ -2219,7 +2347,7 @@ function filtrarCredoresPdiv(input) {
   });
 }
 
-function adicionarPagDivida(desc = '', val = '', data = '', dividaKey = '', ref = '', metodo = '') {
+function adicionarPagDivida(desc = '', val = '', data = '', dividaKey = '', ref = '', metodo = '', juros = '0') {
   const li = document.createElement('li');
   li.className = 'pdiv-item';
   const hoje = formatarDataHojeLocal();
@@ -2235,7 +2363,8 @@ function adicionarPagDivida(desc = '', val = '', data = '', dividaKey = '', ref 
       <input type="hidden" class="pdiv-ref" value="${esc(ref || gerarRef())}">
     </div>
     <input type="date" class="pdiv-data" value="${data || hoje}">
-    <input type="number" class="pdiv-val" placeholder="€" value="${val}" min="0" step="0.01" oninput="recalcular()">
+    <input type="number" class="pdiv-val" placeholder="Total recebido €" value="${val}" min="0" step="0.01" oninput="recalcular()">
+    <input type="number" class="pdiv-juros" placeholder="Juros incluídos €" title="Parte do recebimento que corresponde a juros (o restante é capital)" value="${juros ?? 0}" min="0" step="0.01" style="width:105px;padding:7px 8px;border:1px solid #ffc5c5;border-radius:6px;" oninput="recalcular()">
     <select class="metodo-select pdiv-metodo" oninput="recalcular()">${opcoesMetodoPagamento(metodo)}</select>
     <button class="btn-remover" onclick="this.closest('.pdiv-item').remove();recalcular()" title="Remover">×</button>`;
   document.getElementById('pdiv-list').appendChild(li);
@@ -2315,19 +2444,23 @@ function recalcular() {
   document.querySelectorAll('.gasto-dia-val').forEach(i => totalGastos += parseFloat(i.value) || 0);
 
   // Recebimentos de dívidas (receita positiva — clientes pagam o que devem ao atelier)
-  let totalPDiv = 0;
+  let totalPDiv = 0, jurosPDiv = 0;
   document.querySelectorAll('.pdiv-val').forEach(i => totalPDiv += parseFloat(i.value) || 0);
+  document.querySelectorAll('.pdiv-juros').forEach(i => jurosPDiv += Math.min(parseFloat(i.value) || 0, parseFloat(i.closest('.pdiv-item')?.querySelector('.pdiv-val')?.value) || 0));
 
   // Caixa recebido não é automaticamente lucro. Só reconhecemos o valor total
   // de cada encomenda uma vez, na semana do primeiro recebimento associado.
   const vendasReconhecidas = obterVendasReconhecidasSemana(semanaAtual);
-  const saldo = vendasReconhecidas - totalGastos;
+  const custosFixosSemana = obterCustosFixosMesAtual() / Math.max(1, numSemanasAtual);
+  const saldo = vendasReconhecidas + jurosPDiv - totalGastos - custosFixosSemana;
   const caixaRecebido = totalEnc + totalPDiv - totalGastos;
 
-  const atelierV = saldo * pctA / 100;
-  const salarioV = saldo * pctS / 100;
-  const wezaV    = saldo * pctW / 100;
-  const liquido  = atelierV;
+  // Nunca distribuir prejuízo: a distribuição só incide sobre lucro positivo.
+  const baseDistribuicao = Math.max(0, saldo);
+  const atelierV = baseDistribuicao * pctA / 100;
+  const salarioV = baseDistribuicao * pctS / 100;
+  const wezaV    = baseDistribuicao * pctW / 100;
+  const liquido  = saldo;
 
   document.getElementById('res-total').textContent   = fmt(totalEnc);
   const lblVendasReconhecidas = document.getElementById('res-vendas-reconhecidas');
@@ -2345,7 +2478,7 @@ function recalcular() {
   liqEl.textContent = fmt(liquido);
   liqEl.className   = 'r-val ' + (liquido >= 0 ? 'positivo' : 'negativo');
 
-  document.getElementById('res-gastos-total').textContent  = fmt(totalGastos);
+  document.getElementById('res-gastos-total').textContent  = fmt(totalGastos + custosFixosSemana);
   document.getElementById('res-pdiv-total').textContent    = fmt(totalPDiv);
 
   const hasGastos = totalGastos > 0;
@@ -2391,7 +2524,7 @@ function recalcularMensal() {
   document.getElementById('mensal-gastos-semana').textContent = `≈ ${fmt(totalGastos / numSemanasAtual)}/semana`;
   document.getElementById('mensal-lucro-gastos').textContent  = fmt(totalGastos);
 
-  let totalAtelier = 0, totalSalario = 0, totalWeza = 0, totalPDivMes = 0, totalGastosVarMes = 0, totalGanhosMes = 0;
+  let totalAtelier = 0, totalSalario = 0, totalWeza = 0, totalPDivMes = 0, totalJurosMes = 0, totalGastosVarMes = 0, totalGanhosMes = 0;
 
   const aL = document.getElementById('mensal-atelier-list');
   const sL = document.getElementById('mensal-salario-list');
@@ -2414,6 +2547,7 @@ function recalcularMensal() {
       const pA = d.pctAtelier || 75, pS = d.pctSalario || 15, pW = d.pctWeza || 10;
       tot     = (d.encomendas || []).reduce((s, e) => s + (parseFloat(e.valor) || 0), 0);
       pdivV   = (d.pagamentosDivida || []).reduce((s, p) => s + (parseFloat(p.valor) || 0), 0);
+      totalJurosMes += (d.pagamentosDivida || []).reduce((s,p)=>s+Math.min(Number(p.juros)||0,Number(p.valor)||0),0);
       gastosV = (d.gastos           || []).reduce((s, g) => s + (parseFloat(g.valor) || 0), 0);
       somarTotaisPorMetodo(totaisMetodoMes, d.encomendas);
       somarTotaisPorMetodo(totaisMetodoMes, d.pagamentosDivida);
@@ -2424,7 +2558,7 @@ function recalcularMensal() {
       // Resultado semanal: venda reconhecida uma vez menos custos variáveis.
       // Pagamentos de dívidas e prestações posteriores são apenas movimentos de caixa.
       const vendaReconhecidaSemana = obterVendasReconhecidasSemana(i);
-      const saldoSemana = vendaReconhecidaSemana - gastosV;
+      const saldoSemana = vendaReconhecidaSemana - gastosV - (totalGastos / Math.max(1, numSemanasAtual));
       aV = saldoSemana * pA / 100;
       sV = saldoSemana * pS / 100;
       wV = saldoSemana * pW / 100;
@@ -2481,7 +2615,19 @@ function recalcularMensal() {
   // Gráfico de pizza: gastos do dia por categoria (tag)
   renderizarGraficoGastosTag(gastosPorTag);
 
-  const lucro = totalAtelier - totalGastos;
+  const faturacaoMes = totalGanhosMes;
+  const lucro = faturacaoMes + totalJurosMes - totalGastosVarMes - totalGastos;
+  const pctAtelierMes = Number(JSON.parse(localStorage.getItem(chaveSemana(1)) || '{}').pctAtelier ?? 75);
+  const pctEvaMes = Number(JSON.parse(localStorage.getItem(chaveSemana(1)) || '{}').pctSalario ?? 15);
+  const pctWezaMes = Number(JSON.parse(localStorage.getItem(chaveSemana(1)) || '{}').pctWeza ?? 10);
+  const distribuivel = Math.max(0, lucro);
+  totalAtelier = distribuivel * pctAtelierMes / 100;
+  totalSalario = distribuivel * pctEvaMes / 100;
+  totalWeza = distribuivel * pctWezaMes / 100;
+  document.getElementById('mensal-atelier-total').textContent = fmt(totalAtelier);
+  document.getElementById('mensal-salario-total').textContent = fmt(totalSalario);
+  document.getElementById('mensal-weza-total').textContent = fmt(totalWeza);
+  document.getElementById('mensal-lucro-atelier').textContent = fmt(lucro);
   const badge = document.getElementById('mensal-lucro-badge');
   badge.textContent = fmt(lucro);
   badge.className   = 'lucro-badge ' + (lucro >= 0 ? 'pos' : 'neg');
@@ -2498,6 +2644,7 @@ function recalcularMensal() {
   }
   document.getElementById('mensal-divida-restante').textContent = fmt(totalRestante);
   atualizarEstadoBotaoGuardar();
+  if (document.getElementById('tab-lucro')?.classList.contains('active')) renderizarPainelLucro();
 }
 
 // ═══════════════════════════════════════════
@@ -2714,6 +2861,8 @@ function dadosSemanaAtual() {
     pagamentosDivida.push({
       descricao: item.querySelector('.pdiv-credor-input').value,
       valor:     item.querySelector('.pdiv-val').value,
+      juros:     item.querySelector('.pdiv-juros')?.value || '0',
+      capital:   Math.max(0, (parseFloat(item.querySelector('.pdiv-val').value)||0) - (parseFloat(item.querySelector('.pdiv-juros')?.value)||0)),
       data:      item.querySelector('.pdiv-data').value,
       dividaKey: item.querySelector('.pdiv-divida-key').value,
       ref:       item.querySelector('.pdiv-ref').value,
@@ -2839,7 +2988,7 @@ function carregarSemana(n) {
     document.getElementById('pct-weza').value    = d.pctWeza    ?? 10;
     document.getElementById('nota-semana').value = d.nota       || '';
     (d.encomendas       || []).forEach(e => adicionarEncomenda(e.nome, e.valor, e.data || '', e.autoSync || false, e.metodo || '', e.pedidoId || ''));
-    (d.pagamentosDivida || []).forEach(p => adicionarPagDivida(p.descricao, p.valor, p.data || '', p.dividaKey || '', p.ref || '', p.metodo || ''));
+    (d.pagamentosDivida || []).forEach(p => adicionarPagDivida(p.descricao, p.valor, p.data || '', p.dividaKey || '', p.ref || '', p.metodo || '', p.juros ?? '0'));
     (d.gastos           || []).forEach(g => adicionarGastoDia(g.data, g.descricao, g.valor, g.tag || ''));
   } else {
     document.getElementById('pct-atelier').value = 75;
@@ -3371,6 +3520,17 @@ async function sincronizarComLoja() {
       .select('id, nome, pagamentos, valor_adiantado, data_real, data_pedido, preco_final, preco_total');
 
     pedidosFinanceirosCache = pedidos || [];
+    // Persistir reconhecimento único no Supabase, com base na primeira prestação associada.
+    const primeirasPrestacoes = new Map();
+    for (let ix=0; ix<localStorage.length; ix++) {
+      const ck=localStorage.key(ix)||''; if(!/^contas_\d{4}-\d{2}_s\d+$/.test(ck)) continue;
+      let sd={}; try{sd=JSON.parse(localStorage.getItem(ck)||'{}')}catch(e){}
+      (sd.encomendas||[]).forEach(e=>{if(!e.pedidoId||!e.data||(Number(e.valor)||0)<=0)return;const cur=primeirasPrestacoes.get(e.pedidoId);if(!cur||e.data<cur.data)primeirasPrestacoes.set(e.pedidoId,{data:e.data});});
+    }
+    const reconhecidas = [...primeirasPrestacoes.entries()].map(([pedido_id,v])=>{const ped=(pedidos||[]).find(x=>x.id===pedido_id);return ped?{pedido_id,valor_total:Number(ped.preco_final??ped.preco_total??0),data_reconhecimento:v.data}:null}).filter(x=>x&&x.valor_total>=0);
+    if(reconhecidas.length){const {error:errRec}=await db.from('ela_vendas_reconhecidas').upsert(reconhecidas,{onConflict:'pedido_id',ignoreDuplicates:true});if(errRec)console.warn('Reconhecimento persistente indisponível:',errRec.message);}
+    const {data: vendasPersistidas, error: erroVendasPersistidas}=await db.from('ela_vendas_reconhecidas').select('pedido_id,valor_total,data_reconhecimento');
+    if(!erroVendasPersistidas) vendasReconhecidasCache=new Map((vendasPersistidas||[]).map(v=>[v.pedido_id,v]));
     document.querySelectorAll('.enc-item').forEach(item => {
       const sel = item.querySelector('.enc-pedido-id'); if (!sel) return;
       const atual = sel.value;

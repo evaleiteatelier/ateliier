@@ -1,0 +1,22 @@
+ELA — Atualização da área financeira
+
+Ficheiros alterados nesta entrega:
+- contas.html: custos fixos no resultado semanal/mensal, distribuição apenas sobre lucro positivo, separação entre faturação reconhecida e recebimentos, campo de juros nos recebimentos de dívidas, subaba Lucro com gráfico/comparação/histórico.
+- migracao_lucro_historico.sql: cria a tabela ela_resumos_mensais para guardar snapshots mensais no Supabase.
+
+Ficheiros mantidos:
+- precificador.html: não foi alterado.
+- gestao-tecidos.html: não foi alterado nesta entrega.
+- restante site: preservado.
+
+SQL:
+1. Executar migracao_lucro_historico.sql no Supabase SQL Editor.
+2. A tabela ela_vendas_reconhecidas é utilizada por contas.html para persistir o reconhecimento único da venda por pedido. A aplicação faz upsert com ignoreDuplicates para não reconhecer novamente o mesmo pedido.
+
+Notas importantes:
+- Os pagamentos antigos de dívidas sem campo juros são interpretados como capital/valor não classificado (juros = 0), sem inventar juros retroativos.
+- Para pagamentos novos, preencher o campo "Juros incluídos €" com a parte que corresponde a juros; o restante é tratado como capital devolvido.
+- A faturação só pode ser reconhecida para pagamentos associados a um pedido do site. Linhas antigas sem pedido associado não são convertidas automaticamente em vendas.
+- Os resultados mensais guardados no botão "Guardar resultado do mês" ficam no localStorage e são sincronizados para ela_resumos_mensais. O histórico guardado não é recalculado ao consultar meses anteriores.
+- Caixa semanal inclui recebimentos de encomendas e pagamentos de dívidas, menos gastos variáveis registados. Custos fixos são considerados no lucro; como não existe estado de pagamento dos custos fixos, não são automaticamente tratados como saída de caixa.
+- Testes efetuados: verificação sintática Node.js dos scripts inline de contas.html, gestao-tecidos.html e precificador.html.
