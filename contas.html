@@ -3013,12 +3013,8 @@ function obterMovimentosMesSelecionado(mes=mesAtual){
   return{entradas,gastos};
 }
 function renderizarGraficoGanhosTag(){const ctx=document.getElementById('grafico-ganhos-tag');if(!ctx)return;if(chartGanhosTagInstance)chartGanhosTagInstance.destroy();const{entradas}=obterMovimentosMesSelecionado(),mapa={};entradas.forEach(x=>mapa[x.categoria]=(mapa[x.categoria]||0)+x.valor);const labels=Object.keys(mapa),valores=labels.map(k=>mapa[k]);chartGanhosTagInstance=new Chart(ctx,{type:'pie',data:{labels,datasets:[{data:valores,backgroundColor:labels.map((_,i)=>CORES_TAGS[i%CORES_TAGS.length]+'cc'),borderColor:labels.map((_,i)=>CORES_TAGS[i%CORES_TAGS.length]),borderWidth:1}]},options:{responsive:true,plugins:{legend:{position:'bottom'}}}});}
-function guardarSaldosIniciaisCofre(){const v={};['dinheiro','multibanco','mbway'].forEach(k=>v[k]=parseFloat(document.getElementById('cofre-inicial-'+k)?.value)||0);localStorage.setItem(CHAVE_SALDOS_INICIAIS_COFRE,JSON.stringify(v));renderizarCofre();mostrarToast('Saldos iniciais guardados.');}
-let filtroMovimentosCofre='todos';
-function filtrarMovimentosCofre(tipo){filtroMovimentosCofre=tipo;renderizarCofre();}
-function renderizarCofre(){
-  const saldos={dinheiro:0,multibanco:0,mbway:0,naoEspecificado:0}, refs=new Set(), movimentos=[];
-  const nomes={dinheiro:'Dinheiro físico',multibanco:'Multibanco',mbway:'MB Way',naoEspecificado:'Método não especificado'};
+function recolherMovimentosCofre(){
+  const saldos={dinheiro:0,multibanco:0,mbway:0,naoEspecificado:0},refs=new Set(),movimentos=[];
   const re=/^contas_(\d{4}-\d{2})_s(\d+)$/;
   const dataFallback=(mes,sem)=>{const [a,m]=mes.split('-').map(Number);const dia=mesSemanaParaData(mes,Number(sem));return `${a}-${String(m).padStart(2,'0')}-${String(dia).padStart(2,'0')}`;};
   const adicionar=(tipo,x,mes,sem)=>{
@@ -3039,21 +3035,44 @@ function renderizarCofre(){
     (d.pagamentosDivida||[]).forEach(x=>adicionar('entrada',x,m[1],m[2]));
     (d.gastos||[]).forEach(x=>adicionar('saida',x,m[1],m[2]));
   }
-  let inicial={};try{inicial=JSON.parse(localStorage.getItem(CHAVE_SALDOS_INICIAIS_COFRE)||'{}')}catch{}
-  ['dinheiro','multibanco','mbway'].forEach(k=>{
-    const valor=parseFloat(inicial[k])||0; saldos[k]+=valor;
-    const el=document.getElementById('cofre-inicial-'+k);if(el)el.value=valor;
-    if(valor)movimentos.push({tipo:'entrada',valor:Math.abs(valor),metodo:k,data:'Saldo inicial',descricao:'Saldo inicial registado',categoria:'Saldo inicial',saldoInicial:true});
-  });
+  return {saldos,movimentos};
+}
+function lerReconcilicaoCofre(){try{return JSON.parse(localStorage.getItem(CHAVE_SALDOS_INICIAIS_COFRE)||'{}')}catch{return {};}}
+function guardarSaldosIniciaisCofre(){
+  const valores={};
+  ['dinheiro','multibanco','mbway'].forEach(k=>{const el=document.getElementById('cofre-inicial-'+k);valores[k]=Math.max(0,Number(el?.value)||0);});
+  // Regista o acumulado existente como ponto de corte. O histórico mantém-se,
+  // mas só movimentos acrescentados/alterados depois deste ponto afetam o saldo confirmado.
+  const atuais=recolherMovimentosCofre().saldos;
+  localStorage.setItem(CHAVE_SALDOS_INICIAIS_COFRE,JSON.stringify({versao:2,balances:valores,movementTotals:atuais,reconciledAt:new Date().toISOString()}));
+  renderizarCofre();mostrarToast('Saldos reais confirmados. Os movimentos anteriores foram mantidos no histórico.');
+}
+let filtroMovimentosCofre='todos';
+function filtrarMovimentosCofre(tipo){filtroMovimentosCofre=tipo;renderizarCofre();}
+function renderizarCofre(){
+  const nomes={dinheiro:'Dinheiro físico',multibanco:'Multibanco',mbway:'MB Way',naoEspecificado:'Método não especificado'};
+  const {saldos:atuais,movimentos}=recolherMovimentosCofre();
+  const reconciliacao=lerReconcilicaoCofre();
+  let saldos={...atuais};
+  let valoresFormulario={dinheiro:0,multibanco:0,mbway:0};
+  if(reconciliacao.versao===2&&reconciliacao.balances&&reconciliacao.movementTotals){
+    valoresFormulario={...valoresFormulario,...reconciliacao.balances};
+    Object.keys(saldos).forEach(k=>{saldos[k]=(Number(reconciliacao.balances[k])||0)+(atuais[k]-(Number(reconciliacao.movementTotals[k])||0));});
+  }else{
+    // Compatibilidade com saldos iniciais guardados pela versão anterior.
+    valoresFormulario={...valoresFormulario,...reconciliacao};
+    Object.keys(saldos).forEach(k=>{saldos[k]+=(Number(reconciliacao[k])||0);});
+  }
+  ['dinheiro','multibanco','mbway'].forEach(k=>{const el=document.getElementById('cofre-inicial-'+k);if(el)el.value=Number(valoresFormulario[k])||0;});
   const total=Object.values(saldos).reduce((a,b)=>a+b,0);
   document.getElementById('cofre-total').textContent=fmt(total);
   document.getElementById('cofre-metodos').innerHTML=Object.entries(saldos).map(([k,v])=>`<div class="metodo-stat"><div class="ms-label">${nomes[k]}</div><div class="ms-val">${fmt(v)}</div></div>`).join('');
-  document.getElementById('cofre-nota').textContent='Saldo acumulado de todos os movimentos registados, menos gastos variáveis pagos. Custos fixos excluídos. Movimentos antigos sem método aparecem em “Método não especificado”.';
-  movimentos.sort((a,b)=>{if(a.saldoInicial)return 1;if(b.saldoInicial)return -1;return b.data.localeCompare(a.data)});
+  document.getElementById('cofre-nota').textContent=reconciliacao.versao===2?'Saldo confirmado manualmente, atualizado apenas com movimentos posteriores à última confirmação. O histórico anterior continua disponível. Custos fixos excluídos.':'Saldo calculado dos movimentos registados mais os saldos iniciais. Guarda os valores reais para confirmar o saldo e iniciar uma nova referência. Custos fixos excluídos.';
+  movimentos.sort((a,b)=>b.data.localeCompare(a.data));
   const visiveis=movimentos.filter(x=>filtroMovimentosCofre==='todos'||x.tipo===filtroMovimentosCofre);
   const lista=document.getElementById('cofre-movimentos'); if(!lista)return;
   if(!visiveis.length){lista.innerHTML='<p style="padding:16px;color:var(--text-muted);text-align:center">Ainda não existem movimentos deste tipo registados.</p>';return;}
-  lista.innerHTML=visiveis.map(x=>`<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:12px 4px;border-bottom:1px solid var(--border,#eee)"><div style="min-width:0"><div style="font-weight:650">${esc(x.descricao)}</div><div style="font-size:.78rem;color:var(--text-muted);margin-top:3px">${esc(x.categoria)} · ${esc(x.data==='Saldo inicial'?'Saldo inicial':new Date(x.data+'T00:00:00').toLocaleDateString('pt-PT'))} · ${esc(nomes[x.metodo])}</div></div><div style="font-weight:750;white-space:nowrap;color:${x.tipo==='entrada'?'#23834a':'#c45b42'}">${x.tipo==='entrada'?'+':'−'} ${fmt(x.valor)}</div></div>`).join('');
+  lista.innerHTML=visiveis.map(x=>`<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:12px 4px;border-bottom:1px solid var(--border,#eee)"><div style="min-width:0"><div style="font-weight:650">${esc(x.descricao)}</div><div style="font-size:.78rem;color:var(--text-muted);margin-top:3px">${esc(x.categoria)} · ${esc(new Date(x.data+'T00:00:00').toLocaleDateString('pt-PT'))} · ${esc(nomes[x.metodo])}</div></div><div style="font-weight:750;white-space:nowrap;color:${x.tipo==='entrada'?'#23834a':'#c45b42'}">${x.tipo==='entrada'?'+':'−'} ${fmt(x.valor)}</div></div>`).join('');
 }
 function calcularResumoLucro(mes){
   const{entradas,gastos}=obterMovimentosMesSelecionado(mes);
