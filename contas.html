@@ -1495,6 +1495,16 @@
       <div id="cofre-total" style="font-size:2rem;font-weight:800;margin:18px 0">0,00 €</div>
       <div class="metodo-resumo-grid" id="cofre-metodos"></div>
       <p id="cofre-nota" style="font-size:.8rem;color:var(--text-muted);margin-top:14px"></p>
+      <div style="margin-top:22px;border-top:1px solid var(--border,#eee);padding-top:16px">
+        <p class="card-title">Movimentos do Cofre</p>
+        <p style="font-size:.82rem;color:var(--text-muted);margin-bottom:12px">Consulta cada entrada e saída, com a descrição, data, método de pagamento e valor que alterou o saldo.</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+          <button type="button" class="btn-secondary" onclick="filtrarMovimentosCofre('todos')">Todos</button>
+          <button type="button" class="btn-secondary" onclick="filtrarMovimentosCofre('entrada')">Entradas</button>
+          <button type="button" class="btn-secondary" onclick="filtrarMovimentosCofre('saida')">Saídas</button>
+        </div>
+        <div id="cofre-movimentos" aria-live="polite"></div>
+      </div>
       <div style="margin-top:18px;border-top:1px solid var(--border,#eee);padding-top:14px">
         <p class="card-title">Saldo inicial (opcional)</p>
         <p style="font-size:.8rem;color:var(--text-muted)">Usa estes campos para incluir dinheiro que já existia antes dos registos no site. Ficam guardados neste navegador.</p>
@@ -3004,7 +3014,47 @@ function obterMovimentosMesSelecionado(mes=mesAtual){
 }
 function renderizarGraficoGanhosTag(){const ctx=document.getElementById('grafico-ganhos-tag');if(!ctx)return;if(chartGanhosTagInstance)chartGanhosTagInstance.destroy();const{entradas}=obterMovimentosMesSelecionado(),mapa={};entradas.forEach(x=>mapa[x.categoria]=(mapa[x.categoria]||0)+x.valor);const labels=Object.keys(mapa),valores=labels.map(k=>mapa[k]);chartGanhosTagInstance=new Chart(ctx,{type:'pie',data:{labels,datasets:[{data:valores,backgroundColor:labels.map((_,i)=>CORES_TAGS[i%CORES_TAGS.length]+'cc'),borderColor:labels.map((_,i)=>CORES_TAGS[i%CORES_TAGS.length]),borderWidth:1}]},options:{responsive:true,plugins:{legend:{position:'bottom'}}}});}
 function guardarSaldosIniciaisCofre(){const v={};['dinheiro','multibanco','mbway'].forEach(k=>v[k]=parseFloat(document.getElementById('cofre-inicial-'+k)?.value)||0);localStorage.setItem(CHAVE_SALDOS_INICIAIS_COFRE,JSON.stringify(v));renderizarCofre();mostrarToast('Saldos iniciais guardados.');}
-function renderizarCofre(){const saldos={dinheiro:0,multibanco:0,mbway:0,naoEspecificado:0},refs=new Set();const re=/^contas_\d{4}-\d{2}_s\d+$/;for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(!re.test(k))continue;let d;try{d=JSON.parse(localStorage.getItem(k)||'{}')}catch{continue}(d.encomendas||[]).forEach(x=>{const ref=x.origemRef||'';if(ref&&refs.has(ref))return;if(ref)refs.add(ref);const m=x.metodo&&Object.hasOwn(saldos,x.metodo)?x.metodo:'naoEspecificado';saldos[m]+=parseFloat(x.valor)||0});(d.pagamentosDivida||[]).forEach(x=>{const ref=x.ref||'';if(ref&&refs.has(ref))return;if(ref)refs.add(ref);const m=x.metodo&&Object.hasOwn(saldos,x.metodo)?x.metodo:'naoEspecificado';saldos[m]+=parseFloat(x.valor)||0});(d.gastos||[]).forEach(x=>{const m=x.metodo&&Object.hasOwn(saldos,x.metodo)?x.metodo:'naoEspecificado';saldos[m]-=parseFloat(x.valor)||0});}let inicial={};try{inicial=JSON.parse(localStorage.getItem(CHAVE_SALDOS_INICIAIS_COFRE)||'{}')}catch{};['dinheiro','multibanco','mbway'].forEach(k=>{saldos[k]+=parseFloat(inicial[k])||0;const el=document.getElementById('cofre-inicial-'+k);if(el)el.value=parseFloat(inicial[k])||0});const total=Object.values(saldos).reduce((a,b)=>a+b,0);document.getElementById('cofre-total').textContent=fmt(total);const nomes={dinheiro:'Dinheiro físico',multibanco:'Multibanco',mbway:'MB Way',naoEspecificado:'Método não especificado'};document.getElementById('cofre-metodos').innerHTML=Object.entries(saldos).map(([k,v])=>`<div class="metodo-stat"><div class="ms-label">${nomes[k]}</div><div class="ms-val">${fmt(v)}</div></div>`).join('');document.getElementById('cofre-nota').textContent='Saldo acumulado de todos os movimentos registados, menos gastos variáveis pagos. Custos fixos excluídos. Movimentos antigos sem método aparecem em “Método não especificado”.';}
+let filtroMovimentosCofre='todos';
+function filtrarMovimentosCofre(tipo){filtroMovimentosCofre=tipo;renderizarCofre();}
+function renderizarCofre(){
+  const saldos={dinheiro:0,multibanco:0,mbway:0,naoEspecificado:0}, refs=new Set(), movimentos=[];
+  const nomes={dinheiro:'Dinheiro físico',multibanco:'Multibanco',mbway:'MB Way',naoEspecificado:'Método não especificado'};
+  const re=/^contas_(\d{4}-\d{2})_s(\d+)$/;
+  const dataFallback=(mes,sem)=>{const [a,m]=mes.split('-').map(Number);const dia=mesSemanaParaData(mes,Number(sem));return `${a}-${String(m).padStart(2,'0')}-${String(dia).padStart(2,'0')}`;};
+  const adicionar=(tipo,x,mes,sem)=>{
+    const valor=Math.abs(parseFloat(x.valor)||0); if(!valor)return;
+    const ref=tipo==='entrada'?(x.origemRef||x.ref||''):'';
+    if(ref&&refs.has(ref))return; if(ref)refs.add(ref);
+    const metodo=x.metodo&&Object.hasOwn(saldos,x.metodo)?x.metodo:'naoEspecificado';
+    const data=(x.data||'').slice(0,10)||dataFallback(mes,sem);
+    const descricao=(x.descricao||x.nome||'').trim();
+    const categoria=tipo==='saida'?(x.tag||'Gasto variável'):(x.categoriaGanho||(x.ref?'Pagamento de dívida':'Pagamento de pedido'));
+    movimentos.push({tipo,valor,metodo,data,descricao:descricao||categoria,categoria});
+    saldos[metodo]+=(tipo==='entrada'?valor:-valor);
+  };
+  for(let i=0;i<localStorage.length;i++){
+    const k=localStorage.key(i),m=k.match(re); if(!m)continue;
+    let d;try{d=JSON.parse(localStorage.getItem(k)||'{}')}catch{continue;}
+    (d.encomendas||[]).forEach(x=>adicionar('entrada',x,m[1],m[2]));
+    (d.pagamentosDivida||[]).forEach(x=>adicionar('entrada',x,m[1],m[2]));
+    (d.gastos||[]).forEach(x=>adicionar('saida',x,m[1],m[2]));
+  }
+  let inicial={};try{inicial=JSON.parse(localStorage.getItem(CHAVE_SALDOS_INICIAIS_COFRE)||'{}')}catch{}
+  ['dinheiro','multibanco','mbway'].forEach(k=>{
+    const valor=parseFloat(inicial[k])||0; saldos[k]+=valor;
+    const el=document.getElementById('cofre-inicial-'+k);if(el)el.value=valor;
+    if(valor)movimentos.push({tipo:'entrada',valor:Math.abs(valor),metodo:k,data:'Saldo inicial',descricao:'Saldo inicial registado',categoria:'Saldo inicial',saldoInicial:true});
+  });
+  const total=Object.values(saldos).reduce((a,b)=>a+b,0);
+  document.getElementById('cofre-total').textContent=fmt(total);
+  document.getElementById('cofre-metodos').innerHTML=Object.entries(saldos).map(([k,v])=>`<div class="metodo-stat"><div class="ms-label">${nomes[k]}</div><div class="ms-val">${fmt(v)}</div></div>`).join('');
+  document.getElementById('cofre-nota').textContent='Saldo acumulado de todos os movimentos registados, menos gastos variáveis pagos. Custos fixos excluídos. Movimentos antigos sem método aparecem em “Método não especificado”.';
+  movimentos.sort((a,b)=>{if(a.saldoInicial)return 1;if(b.saldoInicial)return -1;return b.data.localeCompare(a.data)});
+  const visiveis=movimentos.filter(x=>filtroMovimentosCofre==='todos'||x.tipo===filtroMovimentosCofre);
+  const lista=document.getElementById('cofre-movimentos'); if(!lista)return;
+  if(!visiveis.length){lista.innerHTML='<p style="padding:16px;color:var(--text-muted);text-align:center">Ainda não existem movimentos deste tipo registados.</p>';return;}
+  lista.innerHTML=visiveis.map(x=>`<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:center;padding:12px 4px;border-bottom:1px solid var(--border,#eee)"><div style="min-width:0"><div style="font-weight:650">${esc(x.descricao)}</div><div style="font-size:.78rem;color:var(--text-muted);margin-top:3px">${esc(x.categoria)} · ${esc(x.data==='Saldo inicial'?'Saldo inicial':new Date(x.data+'T00:00:00').toLocaleDateString('pt-PT'))} · ${esc(nomes[x.metodo])}</div></div><div style="font-weight:750;white-space:nowrap;color:${x.tipo==='entrada'?'#23834a':'#c45b42'}">${x.tipo==='entrada'?'+':'−'} ${fmt(x.valor)}</div></div>`).join('');
+}
 function calcularResumoLucro(mes){
   const{entradas,gastos}=obterMovimentosMesSelecionado(mes);
   const vendas=entradas.filter(x=>x.categoria==='Pagamento de pedido').reduce((a,x)=>a+x.valor,0);
