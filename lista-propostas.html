@@ -1,7 +1,398 @@
 <!DOCTYPE html>
-<html lang="pt"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lista de Propostas - Eva Leite Atelier</title><link rel="stylesheet" href="style.css?v=2"><script src="auth-guard.js"></script><script>if(localStorage.getItem("tipoUsuario")==="cliente"){window.location.href="lista-espera.html";}</script><script src="navbar.js?v=9" defer></script>
-<style>
-body{background:#f5f1ea}.propostas-wrap{max-width:1250px;margin:105px auto 60px;padding:0 24px}.prop-head{display:flex;justify-content:space-between;align-items:center;gap:15px;flex-wrap:wrap;margin-bottom:22px}.prop-head h1{margin:0}.prop-actions{display:flex;gap:10px;align-items:center}.prop-actions input{padding:12px 14px;border:1px solid #ddd;border-radius:12px;background:#fff;min-width:230px}.prop-btn{border:0;border-radius:10px;padding:11px 15px;background:#171717;color:white;cursor:pointer;font-weight:600}.prop-btn.secondary{background:#eee;color:#222}.prop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:16px}.prop-card{background:white;border:1px solid #e8e4dc;border-radius:16px;padding:20px;box-shadow:0 3px 14px #00000008}.prop-card h3{margin:0 0 7px}.prop-meta{color:#777;font-size:.88rem;line-height:1.6}.prop-items{margin:13px 0;padding-left:19px}.prop-total{font-weight:750;font-size:1.12rem;margin:14px 0}.prop-card-actions{display:flex;gap:8px;flex-wrap:wrap;border-top:1px solid #eee;padding-top:13px}.prop-empty{background:#fff;border-radius:15px;padding:35px;text-align:center;color:#777}.prop-modal{position:fixed;inset:0;background:#0008;display:none;align-items:center;justify-content:center;z-index:9999;padding:18px}.prop-modal-box{background:white;border-radius:16px;padding:24px;width:min(420px,100%)}.prop-modal-box input{width:100%;padding:12px;border:1px solid #ccc;border-radius:9px;margin:10px 0 16px}.prop-exp{font-size:.78rem;color:#986b17;background:#fbf4df;border-radius:30px;padding:4px 9px;display:inline-block}@media(max-width:600px){.propostas-wrap{padding:0 12px}.prop-actions input{min-width:0;width:100%}}
-</style></head><body><main class="propostas-wrap"><div class="prop-head"><div><h1>Lista de Propostas</h1><p style="color:#777;margin:7px 0 0">Propostas guardadas por até 90 dias. Só ocupam disponibilidade quando confirmadas.</p></div><div class="prop-actions"><input id="pesquisa-propostas" placeholder="Pesquisar cliente..." oninput="filtrarPropostas()"><button class="prop-btn" onclick="location.href='nova-proposta.html'">＋ Nova Proposta</button></div></div><div id="propostas-lista">A carregar propostas...</div></main>
-<div class="prop-modal" id="modal-confirmar"><div class="prop-modal-box"><h2>Confirmar proposta</h2><p>Escolhe a data em que o trabalho vai efetivamente começar. A data de entrega será calculada pela duração dos itens.</p><label for="data-inicio-proposta">Data de início</label><input type="date" id="data-inicio-proposta"><input type="hidden" id="proposta-selecionada"><div style="display:flex;gap:8px"><button class="prop-btn" onclick="converterProposta()">Confirmar e criar pedido</button><button class="prop-btn secondary" onclick="fecharModalProposta()">Cancelar</button></div></div></div>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js"></script><script src="script.js?v=5"></script><script src="propostas.js?v=1"></script></body></html>
+<html lang="pt-PT">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lista de Propostas - Eva Leite Atelier</title>
+  <link rel="stylesheet" href="style.css?v=2">
+  <script src="auth-guard.js"></script>
+  <script>
+    if (localStorage.getItem("tipoUsuario") === "cliente") {
+      window.location.href = "lista-espera.html";
+    }
+  </script>
+  <script src="navbar.js?v=9" defer></script>
+  <style>
+    :root {
+      --prop-bg: #f5f1ea;
+      --prop-card: #ffffff;
+      --prop-dark: #141414;
+      --prop-text: #1f2937;
+      --prop-muted: #6b7280;
+      --prop-gold: #8d6d22;
+      --prop-gold-soft: #fbf4df;
+      --prop-border: rgba(17, 24, 39, 0.08);
+      --prop-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
+      --prop-radius: 16px;
+    }
+
+    body {
+      font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--prop-bg);
+      color: var(--prop-text);
+      margin: 0;
+      padding: 0;
+    }
+
+    .propostas-wrap {
+      max-width: 1250px;
+      margin: 14px auto 64px;
+      padding: 0 24px 60px;
+      box-sizing: border-box;
+    }
+
+    .propostas-wrap .page-toolbar {
+      display: none;
+    }
+
+    /* Botão + Nova Proposta absorvido pela Barra Liquid Glass */
+    .btn-proposta-topbar {
+      display: inline-flex !important;
+      align-items: center !important;
+      justify-content: center !important;
+      gap: 7px !important;
+      width: auto !important;
+      margin: 0 !important;
+      padding: 0 15px !important;
+      height: 40px !important;
+      border-radius: 12px !important;
+      border: 1px solid rgba(20, 20, 20, 0.9) !important;
+      background: var(--prop-dark) !important;
+      color: #ffffff !important;
+      font-family: inherit;
+      font-size: 0.83rem !important;
+      font-weight: 600 !important;
+      letter-spacing: -0.01em;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+    .btn-proposta-topbar:hover {
+      background: #2b2b2b !important;
+      transform: translateY(-1px);
+    }
+    .btn-proposta-topbar svg {
+      width: 15px;
+      height: 15px;
+      stroke: currentColor;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+      flex-shrink: 0;
+    }
+
+    /* Frase informativa centrada sob a barra superior */
+    .prop-notice {
+      width: fit-content;
+      max-width: 100%;
+      margin: 0 auto 22px;
+      padding: 8px 18px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid var(--prop-border);
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.025);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-align: center;
+      font-size: 0.84rem;
+      color: var(--prop-muted);
+      line-height: 1.4;
+      box-sizing: border-box;
+    }
+    .prop-notice svg {
+      width: 15px;
+      height: 15px;
+      stroke: #b8860b;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+      flex-shrink: 0;
+    }
+
+    /* Grelha e cartões de propostas */
+    .prop-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(305px, 1fr));
+      gap: 18px;
+    }
+
+    .prop-card {
+      background: var(--prop-card);
+      border: 1px solid var(--prop-border);
+      border-radius: var(--prop-radius);
+      padding: 20px 22px;
+      box-shadow: var(--prop-shadow);
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+    }
+    .prop-card:hover {
+      border-color: rgba(17, 24, 39, 0.16);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.06);
+      transform: translateY(-1px);
+    }
+
+    .prop-card h3 {
+      margin: 0 0 6px !important;
+      font-size: 1.04rem;
+      font-weight: 650;
+      color: var(--prop-dark);
+      text-align: left !important;
+      letter-spacing: -0.015em;
+    }
+
+    .prop-exp {
+      font-size: 0.74rem;
+      font-weight: 600;
+      color: var(--prop-gold);
+      background: var(--prop-gold-soft);
+      border: 1px solid rgba(184, 134, 11, 0.22);
+      border-radius: 999px;
+      padding: 4px 10px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .prop-meta {
+      color: var(--prop-muted);
+      font-size: 0.84rem;
+      line-height: 1.55;
+    }
+
+    .prop-items {
+      margin: 14px 0;
+      padding-left: 18px;
+      font-size: 0.88rem;
+      color: var(--prop-text);
+      line-height: 1.5;
+    }
+    .prop-items small {
+      color: var(--prop-muted);
+      font-size: 0.78rem;
+    }
+
+    .prop-total {
+      font-weight: 700;
+      font-size: 1.15rem;
+      color: var(--prop-dark);
+      letter-spacing: -0.02em;
+      margin: auto 0 14px;
+      padding-top: 4px;
+    }
+
+    .prop-card-actions {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      border-top: 1px solid #f2eee6;
+      padding-top: 14px;
+    }
+
+    .prop-btn {
+      width: auto !important;
+      margin: 0 !important;
+      border: 1px solid var(--prop-dark) !important;
+      border-radius: 10px !important;
+      padding: 9px 14px !important;
+      height: 38px !important;
+      background: var(--prop-dark) !important;
+      color: #ffffff !important;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 0.82rem !important;
+      font-weight: 600 !important;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+    .prop-btn:hover {
+      background: #2b2b2b !important;
+    }
+    .prop-btn.secondary {
+      background: #ffffff !important;
+      color: #374151 !important;
+      border-color: #e2ddd5 !important;
+    }
+    .prop-btn.secondary:hover {
+      background: #f9f6f0 !important;
+      color: var(--prop-dark) !important;
+    }
+    .prop-card-actions .prop-btn:first-child {
+      flex: 1;
+    }
+
+    /* Estado vazio */
+    .prop-empty {
+      background: var(--prop-card);
+      border: 1px solid var(--prop-border);
+      border-radius: var(--prop-radius);
+      padding: 46px 24px;
+      text-align: center;
+      color: var(--prop-muted);
+      font-size: 0.9rem;
+      line-height: 1.5;
+      box-shadow: var(--prop-shadow);
+    }
+
+    /* Modal confirmar proposta */
+    .prop-modal {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 15, 15, 0.45);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 9999;
+      padding: 18px;
+    }
+
+    .prop-modal-box {
+      background: #ffffff;
+      border: 1px solid #e8e2d7;
+      border-radius: 18px;
+      padding: 26px 24px;
+      width: min(430px, 100%);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.2);
+      box-sizing: border-box;
+    }
+
+    .prop-modal-box h2 {
+      margin: 0 0 8px !important;
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--prop-dark);
+      text-align: left !important;
+      letter-spacing: -0.015em;
+    }
+
+    .prop-modal-box p {
+      margin: 0 0 16px;
+      font-size: 0.86rem;
+      color: var(--prop-muted);
+      line-height: 1.5;
+    }
+
+    .prop-modal-box label {
+      display: block;
+      margin: 0 0 6px !important;
+      font-size: 0.78rem !important;
+      font-weight: 600;
+      color: #374151;
+      text-align: left !important;
+    }
+
+    .prop-modal-box input {
+      width: 100% !important;
+      box-sizing: border-box;
+      margin: 0 0 18px !important;
+      padding: 10px 12px !important;
+      border: 1px solid #d9d3c8 !important;
+      border-radius: 10px !important;
+      background: #faf9f6 !important;
+      color: var(--prop-dark);
+      font-family: inherit;
+      font-size: 0.88rem !important;
+      outline: none;
+    }
+    .prop-modal-box input:focus {
+      background: #ffffff !important;
+      border-color: var(--prop-dark) !important;
+    }
+
+    .prop-modal-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .prop-modal-actions .prop-btn:first-child {
+      flex: 1;
+    }
+
+    @media (max-width: 720px) {
+      .propostas-wrap {
+        padding: 0 14px 48px;
+      }
+      .prop-notice {
+        border-radius: 14px;
+        padding: 10px 14px;
+        font-size: 0.8rem;
+      }
+      .btn-proposta-topbar span {
+        display: none;
+      }
+      .btn-proposta-topbar {
+        padding: 0 12px !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="navbar-placeholder"></div>
+
+  <main class="propostas-wrap">
+    <!-- Controlos absorvidos automaticamente pela Barra Superior Liquid Glass -->
+    <div class="page-toolbar">
+      <div class="page-toolbar-controls">
+        <div class="toolbar-search-wrap">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input type="text" id="pesquisa-propostas" placeholder="Pesquisar cliente..." oninput="filtrarPropostas()">
+        </div>
+
+        <button type="button" id="btn-nova-proposta-topbar" class="btn-proposta-topbar" onclick="location.href='nova-proposta.html'">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>Nova Proposta</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="prop-notice">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle cx="12" cy="12" r="10"></circle>
+        <line x1="12" y1="16" x2="12" y2="12"></line>
+        <line x1="12" y1="8" x2="12.01" y2="8"></line>
+      </svg>
+      <span>Propostas guardadas por até 90 dias. Só ocupam disponibilidade quando confirmadas.</span>
+    </div>
+
+    <div id="propostas-lista" class="prop-empty">A carregar propostas...</div>
+  </main>
+
+  <div class="prop-modal" id="modal-confirmar" onclick="if (event.target === this) fecharModalProposta()">
+    <div class="prop-modal-box">
+      <h2>Confirmar proposta</h2>
+      <p>Escolhe a data em que o trabalho vai efetivamente começar. A data de entrega será calculada pela duração dos itens.</p>
+      <label for="data-inicio-proposta">Data de início</label>
+      <input type="date" id="data-inicio-proposta">
+      <input type="hidden" id="proposta-selecionada">
+      <div class="prop-modal-actions">
+        <button type="button" class="prop-btn" onclick="converterProposta()">Confirmar e criar pedido</button>
+        <button type="button" class="prop-btn secondary" onclick="fecharModalProposta()">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js"></script>
+  <script src="script.js?v=5"></script>
+  <script src="propostas.js?v=1"></script>
+  <script>
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && typeof window.fecharModalProposta === 'function') {
+        window.fecharModalProposta();
+      }
+    });
+  </script>
+</body>
+</html>
