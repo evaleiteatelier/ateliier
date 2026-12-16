@@ -513,6 +513,43 @@ if (document.getElementById('form-pedido')) {
       return;
     }
 
+    const itens = coletarItens();
+    const preco_total = itens.reduce((acc, i) => acc + i.preco_total_item, 0);
+    const email_cliente = document.getElementById('email_cliente').value;
+
+    if (itens.length === 0) {
+      await mostrarAviso("Adicione ao menos um item.", "Aviso", "⚠️");
+      return;
+    }
+
+    // Propostas são guardadas separadamente e não entram na capacidade de produção.
+    if (location.pathname.toLowerCase().endsWith('nova-proposta.html')) {
+      _submittingPedido = true;
+      const btn = document.querySelector('#form-pedido [type="submit"]');
+      if (btn) { btn.disabled = true; btn.textContent = 'A guardar proposta...'; }
+      const cupaoCodigo = document.getElementById('cupao-codigo')?.value || null;
+      const desconto = Number(document.getElementById('cupao-desconto')?.value || 0) || null;
+      const precoFinal = desconto ? preco_total * (1 - desconto / 100) : preco_total;
+      const payload = {
+        nome, telefone: document.getElementById('telefone_cliente')?.value.trim() || null,
+        email: email_cliente || null, nif: document.getElementById('nif_cliente')?.value.trim() || null,
+        itens, preco_total, preco_final: precoFinal, cupao_codigo: cupaoCodigo,
+        desconto_percentagem: desconto, status: 'pendente'
+      };
+      try {
+        const { error } = await supabase.from('ela_propostas').insert(payload);
+        if (error) throw error;
+        await mostrarAviso('Proposta guardada. Não ocupa disponibilidade e ainda não tem datas de produção.', 'Sucesso', '✅');
+        location.href = 'lista-propostas.html';
+      } catch (err) {
+        console.error('Erro ao guardar proposta:', err);
+        await mostrarAviso('Não foi possível guardar a proposta: ' + err.message + '. Confirma se executaste o SQL de propostas.', 'Erro', '❌');
+        _submittingPedido = false;
+        if (btn) { btn.disabled = false; btn.textContent = 'Guardar Proposta'; }
+      }
+      return;
+    }
+
     const dataInput = document.getElementById('data').value;
     if (!dataInput) {
       await mostrarAviso("Por favor, introduza a Data desejada para início.", "Campo Obrigatório", "⚠️");
@@ -521,14 +558,6 @@ if (document.getElementById('form-pedido')) {
 
     const hoje = new Date();
     const dataEscolhida = new Date(dataInput + 'T12:00:00'); // T12:00 evita desfasamento UTC→WEST
-    const itens = coletarItens();
-    const preco_total = itens.reduce((acc, i) => acc + i.preco_total_item, 0);
-    const email_cliente = document.getElementById('email_cliente').value;
-
-    if (itens.length === 0) {
-      await mostrarAviso("Adicione ao menos um item ao pedido.", "Aviso", "⚠️");
-      return;
-    }
 
     // Bloqueia submissões duplas
     _submittingPedido = true;

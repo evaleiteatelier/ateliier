@@ -580,6 +580,15 @@ const LIQUID_NAVBAR_HTML = `
           </a>
 
           <div class="ctx-sep"></div>
+          <div class="ctx-group-label">Propostas</div>
+          <a href="nova-proposta.html" data-page="nova-proposta.html" class="ctx-item">
+            <span class="ctx-item-left">＋ Nova Proposta</span>
+          </a>
+          <a href="lista-propostas.html" data-page="lista-propostas.html" class="ctx-item">
+            <span class="ctx-item-left">▤ Lista de Propostas</span>
+          </a>
+
+          <div class="ctx-sep"></div>
           <div class="ctx-group-label">Pedidos</div>
 
           <a href="lista-espera.html" data-page="lista-espera.html" class="ctx-item">
@@ -761,6 +770,8 @@ const MAPA_TITULOS_PAGINA = {
     "automacoes.html": "Automações WhatsApp & SMS",
     "vouchers.html": "Gestão de Vouchers",
     "adicionar-pedido.html": "Novo Pedido",
+    "nova-proposta.html": "Nova Proposta",
+    "lista-propostas.html": "Lista de Propostas",
     "editar-pedido.html": "Editar Pedido",
     "dashboard.html": "Dashboard",
     "financas.html": "Finanças",
